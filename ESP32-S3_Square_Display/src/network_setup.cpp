@@ -85,6 +85,7 @@ extern "C" void show_fallback_error_screen_if_needed() {
 #include "esp_log.h"
 #include "needle_style.h"
 #include "tanks_display.h"
+#include "wind_display.h"
 #include "TCA9554PWR.h"
 
 static const char *TAG_SETUP = "network_setup";
@@ -1231,10 +1232,17 @@ void handle_gauges_screen() {
             "True wind, wind direction and drift are used when your system sends them, otherwise worked out from boat speed, heading and GPS (shown with a <em>calc</em> tag). "
             "Missing or out-of-date data shows --.</p>";
     html += "<div style='margin-bottom:8px;'><label>Background Color: <input name='wind_bg_color_" + String(s) + "' type='color' value='" + String(screen_configs[s].number_bg_color[0] ? screen_configs[s].number_bg_color : "#000000") + "'></label></div>";
+    {
+        int lay = wind_get_layout(s);
+        html += "<div style='margin-bottom:8px;'><label>Layout: <select name='wind_layout_" + String(s) + "'>";
+        html += "<option value='0'" + String(lay == WIND_LAYOUT_STANDARD ? " selected" : "") + ">Standard (AWA, AWS, TWA on top; TWS, TWD at the bottom)</option>";
+        html += "<option value='1'" + String(lay == WIND_LAYOUT_BG ? " selected" : "") + ">B&amp;G style (AWS, AWA on top; TWS, TWA at the bottom)</option>";
+        html += "</select></label></div>";
+    }
     html += "<h4>Bottom Fields</h4><div style='display:flex;gap:16px;flex-wrap:wrap;'>";
     {
         const char* posName[2] = {"bl", "br"};
-        const char* title[2]   = {"Bottom-Left (empty = TWS)", "Bottom-Right (empty = TWD)"};
+        const char* title[2]   = {"Bottom-Left (empty = TWS)", "Bottom-Right (empty = TWD, or TWA in B&amp;G style)"};
         const char* paths[2]   = {screen_configs[s].quad_bl_path, screen_configs[s].quad_br_path};
         const char* cols[2]    = {screen_configs[s].quad_bl_font_color, screen_configs[s].quad_br_font_color};
         for (int f = 0; f < 2; f++) {
@@ -1806,6 +1814,8 @@ void handle_save_gauges() {
                         };
                         saveWindField("bl", screen_configs[s].quad_bl_path, screen_configs[s].quad_bl_font_color);
                         saveWindField("br", screen_configs[s].quad_br_path, screen_configs[s].quad_br_font_color);
+                        String lk = "wind_layout_" + String(s);
+                        if (config_server.hasArg(lk)) wind_set_layout(s, config_server.arg(lk).toInt());
                     }
 
                     // Save tanks screen settings — only for TANKS screens (paths share the quad fields;

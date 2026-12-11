@@ -6,6 +6,10 @@
 #include "lvgl.h"
 #include <stdint.h>
 
+// Screen layouts (kept per screen in NVS namespace "wind")
+#define WIND_LAYOUT_STANDARD 0   // AWA · AWS · TWA on top, TWS · TWD at the bottom
+#define WIND_LAYOUT_BG       1   // B&G style: AWS · AWA on top, TWS · TWA at the bottom
+
 // Data older than this is treated as missing ("--").
 #define WIND_STALE_MS 5000
 
@@ -31,6 +35,8 @@ extern "C" {
 #endif
 
 void wind_display_create(int screen_num);    // 0-4
+int  wind_get_layout(int screen_num);         // WIND_LAYOUT_*
+void wind_set_layout(int screen_num, int layout);  // also saves it
 void wind_display_destroy(int screen_num);
 void wind_display_update(int screen_num, const WindInputs* in);
 

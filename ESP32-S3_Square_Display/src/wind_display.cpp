@@ -8,6 +8,9 @@
 //             the boat, pointing the way the current pushes it (relative to bow)
 //   Bottom:   two fields, TWS and TWD by default, or any data the user picks
 //
+// B&G style layout (a per-screen option): AWS top-left, AWA top-right,
+// TWS bottom-left, TWA bottom-right, like a B&G wind instrument.
+//
 // True wind and drift are worked out here when the network doesn't send them;
 // values worked out on the display get an amber "calc" tag. Anything missing
 // or out of date shows "--". Shared by the Signal K and NMEA 2000 firmware.
@@ -19,6 +22,7 @@
 #include <Arduino.h>
 #include <math.h>
 #include <esp_attr.h>
+#include <Preferences.h>
 
 // ─── Geometry ───────────────────────────────────────────────────────────────
 #define CX            240
@@ -71,9 +75,44 @@ typedef struct {
     // Latest computed values, used by the default bottom fields
     float tws_ms; int true_calc;
     float twd_deg; int twd_mag, twd_calc;
+    float twa_now;                       // latest TWA (B&G layout's bottom-right field)
+    int layout;                          // WIND_LAYOUT_*
 } WindScreen;
 
 static WindScreen w[NUM_SCREENS];
+
+// ─── Layout setting (own NVS namespace, not part of ScreenConfig) ───────────
+static uint8_t g_layout[NUM_SCREENS];
+static bool g_layout_loaded = false;
+
+static void layout_load() {
+    if (g_layout_loaded) return;
+    g_layout_loaded = true;
+    memset(g_layout, 0, sizeof(g_layout));
+    Preferences p;
+    if (!p.begin("wind", true)) return;          // nothing saved yet
+    for (int s = 0; s < NUM_SCREENS; s++) {
+        char key[6]; snprintf(key, sizeof(key), "l%d", s);
+        g_layout[s] = p.getUChar(key, WIND_LAYOUT_STANDARD);
+    }
+    p.end();
+}
+
+int wind_get_layout(int s) {
+    layout_load();
+    return (s >= 0 && s < NUM_SCREENS) ? g_layout[s] : WIND_LAYOUT_STANDARD;
+}
+
+void wind_set_layout(int s, int layout) {
+    layout_load();
+    if (s < 0 || s >= NUM_SCREENS) return;
+    g_layout[s] = (layout == WIND_LAYOUT_BG) ? WIND_LAYOUT_BG : WIND_LAYOUT_STANDARD;
+    Preferences p;
+    if (!p.begin("wind", false)) return;
+    char key[6]; snprintf(key, sizeof(key), "l%d", s);
+    p.putUChar(key, g_layout[s]);
+    p.end();
+}
 static EXT_RAM_ATTR lv_point_t w_tick_pts[NUM_SCREENS][N_TICKS][2];
 static EXT_RAM_ATTR lv_point_t w_hull_pts[NUM_SCREENS][N_HULL];
 
@@ -355,28 +394,40 @@ void wind_display_create(int n) {
     lv_obj_clear_flag(s.dyn, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(s.dyn, dyn_draw_cb, LV_EVENT_DRAW_MAIN, (void*)(intptr_t)n);
 
-    // AWS across the top
-    s.aws_val = make_label(s.bg, &inter_72, lv_color_white(), "--");
-    lv_obj_set_width(s.aws_val, 220);
-    lv_obj_set_style_text_align(s.aws_val, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(s.aws_val, CX - 110, 10);    // centred under its label
-    // "AWS kt" centred on the top label row, in line with AWA and TWA
-    s.aws_unit = make_label(s.bg, &inter_16, COL_LABEL, "");
-    lv_obj_set_width(s.aws_unit, 160);
-    lv_obj_set_style_text_align(s.aws_unit, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(s.aws_unit, CX - 80, TOP_LBL_Y);
+    s.layout = wind_get_layout(n);
+    const bool bg_style = (s.layout == WIND_LAYOUT_BG);
+
+    if (!bg_style) {
+        // AWS across the top
+        s.aws_val = make_label(s.bg, &inter_72, lv_color_white(), "--");
+        lv_obj_set_width(s.aws_val, 220);
+        lv_obj_set_style_text_align(s.aws_val, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(s.aws_val, CX - 110, 10);    // centred under its label
+        // "AWS kt" centred on the top label row, in line with AWA and TWA
+        s.aws_unit = make_label(s.bg, &inter_16, COL_LABEL, "");
+        lv_obj_set_width(s.aws_unit, 160);
+        lv_obj_set_style_text_align(s.aws_unit, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(s.aws_unit, CX - 80, TOP_LBL_Y);
+    } else {
+        // B&G style: AWS top-left, same size as the other corner values
+        s.aws_val = make_label(s.bg, &inter_48, lv_color_white(), "--");
+        lv_obj_set_pos(s.aws_val, 12, TOP_VAL_Y);
+        s.aws_unit = make_label(s.bg, &inter_16, COL_LABEL, "");
+        lv_obj_set_pos(s.aws_unit, 12, TOP_LBL_Y);
+    }
     {
         char t[24]; snprintf(t, sizeof(t), "AWS  %s", speed_unit_label());
         lv_label_set_text(s.aws_unit, t);
     }
 
-    // AWA top-left, TWA top-right, each in its pointer's colour, same size as
-    // the bottom fields
+    // Standard: AWA top-left, TWA top-right. B&G: AWA top-right, TWA in the
+    // bottom-right field. Each angle in its pointer's colour.
     lv_obj_t* awal = make_label(s.bg, &inter_16, COL_LABEL, "AWA");
-    lv_obj_set_pos(awal, 12, TOP_LBL_Y);
+    if (bg_style) lv_obj_align(awal, LV_ALIGN_TOP_RIGHT, -12, TOP_LBL_Y);
+    else          lv_obj_set_pos(awal, 12, TOP_LBL_Y);
     s.awa_val  = make_label(s.bg, &inter_48, COL_APPARENT, "--");
     s.awa_side = make_label(s.bg, &inter_24, COL_STBD, "");
-    set_angle_pair(s.awa_val, s.awa_side, NAN, false);
+    set_angle_pair(s.awa_val, s.awa_side, NAN, bg_style);
 
     lv_obj_t* twal = make_label(s.bg, &inter_16, COL_LABEL, "TWA");
     lv_obj_align(twal, LV_ALIGN_TOP_RIGHT, -12, TOP_LBL_Y);
@@ -386,6 +437,11 @@ void wind_display_create(int n) {
     s.twa_val  = make_label(s.bg, &inter_48, COL_TRUE, "--");
     s.twa_side = make_label(s.bg, &inter_24, COL_STBD, "");
     set_angle_pair(s.twa_val, s.twa_side, NAN, true);
+    if (bg_style) {           // TWA shows in the bottom-right field instead
+        lv_obj_add_flag(twal, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s.twa_val, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s.twa_side, LV_OBJ_FLAG_HIDDEN);
+    }
 
     // Bottom fields
     for (int side = 0; side < 2; side++) {
@@ -407,7 +463,7 @@ void wind_display_create(int n) {
     }
 
     s.awa = s.twa = s.drift_rel = NAN;
-    s.tws_ms = s.twd_deg = NAN;
+    s.tws_ms = s.twd_deg = s.twa_now = NAN;
     s.true_calc = s.twd_mag = s.twd_calc = 0;
 }
 
@@ -517,10 +573,14 @@ void wind_display_update(int n, const WindInputs* in) {
         set_if_changed(s.aws_unit, t);
     }
 
-    set_angle_pair(s.awa_val, s.awa_side, awa, false);
-    set_angle_pair(s.twa_val, s.twa_side, twa, true);
-    if (true_calc && ok(twa)) lv_obj_clear_flag(s.twa_calc, LV_OBJ_FLAG_HIDDEN);
-    else                      lv_obj_add_flag(s.twa_calc, LV_OBJ_FLAG_HIDDEN);
+    const bool bg_style = (s.layout == WIND_LAYOUT_BG);
+    set_angle_pair(s.awa_val, s.awa_side, awa, bg_style);
+    if (!bg_style) {
+        set_angle_pair(s.twa_val, s.twa_side, twa, true);
+        if (true_calc && ok(twa)) lv_obj_clear_flag(s.twa_calc, LV_OBJ_FLAG_HIDDEN);
+        else                      lv_obj_add_flag(s.twa_calc, LV_OBJ_FLAG_HIDDEN);
+    }
+    s.twa_now = twa;
 
     if (ok(drift)) snprintf(buf, sizeof(buf), "%.1f", convert_speed(drift)); else strcpy(buf, "--");
     set_if_changed(s.drift_val, buf);
@@ -557,6 +617,13 @@ void wind_display_update_field(int n, int side, int use_default,
             if (ok(s.tws_ms)) { snprintf(vbuf, sizeof(vbuf), "%.1f", convert_speed(s.tws_ms)); u = speed_unit_label(); }
             else strcpy(vbuf, "--");
             calc = s.true_calc && ok(s.tws_ms);
+        } else if (s.layout == WIND_LAYOUT_BG) {
+            d = "TWA";
+            if (ok(s.twa_now)) {
+                int a = angle_side(s.twa_now, &u);      // u = "S" / "P"
+                snprintf(vbuf, sizeof(vbuf), "%d\xc2\xb0", a);
+            } else strcpy(vbuf, "--");
+            calc = s.true_calc && ok(s.twa_now);
         } else {
             d = "TWD";
             if (ok(s.twd_deg)) {
@@ -579,6 +646,12 @@ void wind_display_update_field(int n, int side, int use_default,
     if (!changed) return;
     lv_label_set_text(s.f_val[side], vbuf);
     lv_label_set_text(s.f_unit[side], u);
+    {
+        bool sideLetter = use_default && side == 1 && s.layout == WIND_LAYOUT_BG && u[0];
+        lv_obj_set_style_text_color(s.f_unit[side],
+            sideLetter ? (u[0] == 'S' ? COL_STBD : COL_PORT) : COL_LABEL, 0);
+        lv_obj_set_style_text_font(s.f_unit[side], sideLetter ? &inter_24 : &inter_16, 0);
+    }
     lv_label_set_text(s.f_desc[side], d);
     if (calc) lv_obj_clear_flag(s.f_calc[side], LV_OBJ_FLAG_HIDDEN);
     else      lv_obj_add_flag(s.f_calc[side], LV_OBJ_FLAG_HIDDEN);

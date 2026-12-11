@@ -12,6 +12,7 @@
 #include "ais_display.h"
 #include "anchor_display.h"
 #include "wind_display.h"
+#include "tanks_display.h"
 #include <lvgl.h>
 #include "esp_log.h"
 #include <Arduino.h>
@@ -201,6 +202,7 @@ bool apply_screen_visuals_for_one(int s) {
     {
         const int t = screen_configs[s].display_type;
         if (t != DISPLAY_TYPE_WIND)     wind_display_destroy(s);
+        if (t != DISPLAY_TYPE_TANKS)    tanks_display_destroy(s);
         if (t != DISPLAY_TYPE_COMPASS)  { compass_display_destroy(s);  mark_compass_display_destroyed(s + 1); }
         if (t != DISPLAY_TYPE_POSITION) { position_display_destroy(s); mark_position_display_destroyed(s + 1); }
         if (t != DISPLAY_TYPE_AIS)      ais_display_destroy(s);
@@ -396,6 +398,22 @@ bool apply_screen_visuals_for_one(int s) {
             ais_display_destroy(s);
             anchor_display_destroy(s);
             wind_display_create(s);
+            any = true;
+        } else if (screen_configs[s].display_type == DISPLAY_TYPE_TANKS) {
+            Serial.printf("[APPLY_ONE] s=%d → TANKS\n", s);
+            number_display_destroy(s);
+            dual_number_display_destroy(s);
+            quad_number_display_destroy(s);
+            gauge_number_display_destroy(s);
+            graph_display_destroy(s);
+            compass_display_destroy(s);
+            mark_compass_display_destroyed(s + 1);
+            position_display_destroy(s);
+            mark_position_display_destroyed(s + 1);
+            ais_display_destroy(s);
+            anchor_display_destroy(s);
+            wind_display_destroy(s);
+            tanks_display_create(s);
             any = true;
         } else if (screen_configs[s].display_type == DISPLAY_TYPE_AIS) {
             Serial.printf("[APPLY_ONE] s=%d → AIS\n", s);

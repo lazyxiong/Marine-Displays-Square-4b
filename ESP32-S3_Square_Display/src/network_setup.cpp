@@ -84,6 +84,7 @@ extern "C" void show_fallback_error_screen_if_needed() {
 #include <esp_err.h>
 #include "esp_log.h"
 #include "needle_style.h"
+#include "tanks_display.h"
 #include "TCA9554PWR.h"
 
 static const char *TAG_SETUP = "network_setup";
@@ -956,8 +957,8 @@ void handle_gauges_page() {
     html += "function toggleGaugeConfig(screen){\n";
     html += "  var sel=document.getElementById('displaytype_'+screen);\n";
     html += "  if(!sel) return;\n";
-    html += "  var divIds=['gaugeconfig','numberconfig','dualconfig','quadconfig','gaugenumconfig','graphconfig','compassconfig','positionconfig','aisconfig','anchorconfig','windconfig'];\n";
-    html += "  var typeMap={'0':['gaugeconfig'],'1':['numberconfig'],'2':['dualconfig'],'3':['quadconfig'],'4':['gaugeconfig','gaugenumconfig'],'5':['graphconfig'],'6':['compassconfig'],'7':['positionconfig'],'8':['aisconfig'],'9':['anchorconfig'],'10':['windconfig']};\n";
+    html += "  var divIds=['gaugeconfig','numberconfig','dualconfig','quadconfig','gaugenumconfig','graphconfig','compassconfig','positionconfig','aisconfig','anchorconfig','windconfig','tankconfig'];\n";
+    html += "  var typeMap={'0':['gaugeconfig'],'1':['numberconfig'],'2':['dualconfig'],'3':['quadconfig'],'4':['gaugeconfig','gaugenumconfig'],'5':['graphconfig'],'6':['compassconfig'],'7':['positionconfig'],'8':['aisconfig'],'9':['anchorconfig'],'10':['windconfig'],'11':['tankconfig']};\n";
     html += "  var show=typeMap[sel.value]||[];\n";
     html += "  divIds.forEach(function(d){\n";
     html += "    var el=document.getElementById(d+'_'+screen);\n";
@@ -1126,8 +1127,8 @@ void handle_gauges_screen() {
 
     // Display Type dropdown
     html += "<div style='margin-bottom:16px;'><label>Display Type: <select name='displaytype_" + String(s) + "' id='displaytype_" + String(s) + "' onchange='toggleGaugeConfig(" + String(s) + ")'>";
-    const char* dtNames[] = {"Gauge","Single Value","Dual Value","Quad Value","Gauge + Value","Graph","Compass","Position","AIS","Anchor Alarm","Wind"};
-    for (int dt = 0; dt < 11; ++dt) {
+    const char* dtNames[] = {"Gauge","Single Value","Dual Value","Quad Value","Gauge + Value","Graph","Compass","Position","AIS","Anchor Alarm","Wind","Tanks"};
+    for (int dt = 0; dt < 12; ++dt) {
         html += "<option value='" + String(dt) + "'";
         if (screen_configs[s].display_type == dt) html += " selected";
         html += ">" + String(dtNames[dt]) + "</option>";
@@ -1245,6 +1246,29 @@ void handle_gauges_screen() {
     }
     html += "</div></div>"; // end wind
     flushHtml();
+
+    // ── Tanks config ─────────────────────────────────────────────────
+    {
+        html += "<div id='tankconfig_" + String(s) + "' style='display:" + String(screen_configs[s].display_type == DISPLAY_TYPE_TANKS ? "block" : "none") + ";'>";
+        html += "<h4>Tanks Settings</h4>";
+        html += "<p style='color:#888;font-size:0.9em;margin:0 0 8px'>Up to 4 tanks, shown as bars. Use the tank's level path, e.g. <code>tanks.freshWater.0.currentLevel</code> or <code>tanks.fuel.1.currentLevel</code>. "
+                "Leave a path empty to hide that tank. An empty name is worked out from the path (Water, Fuel 1, Fuel 2...).</p>";
+        html += "<div style='margin-bottom:8px;'><label>Background Color: <input name='tank_bg_color_" + String(s) + "' type='color' value='" + String(screen_configs[s].number_bg_color[0] ? screen_configs[s].number_bg_color : "#000000") + "'></label></div>";
+        html += "<div style='margin-bottom:8px;'><label>Warning level %: <input name='tank_warn_" + String(s) + "' type='number' min='0' max='50' value='" + String(tanks_get_warn_pct(s)) + "' style='width:70px'></label>"
+                " <span style='color:#888;font-size:0.9em'>Red at or below this. Waste and black water: red at or above 100 minus this. 0 = off.</span></div>";
+        const char* tpaths[TANKS_MAX] = {screen_configs[s].quad_tl_path, screen_configs[s].quad_tr_path, screen_configs[s].quad_bl_path, screen_configs[s].quad_br_path};
+        // Not a Tanks screen yet and no paths set: suggest water + two fuel tanks
+        bool none = !tpaths[0][0] && !tpaths[1][0] && !tpaths[2][0] && !tpaths[3][0];
+        const char* defs[TANKS_MAX] = {"tanks.freshWater.0.currentLevel", "tanks.fuel.0.currentLevel", "tanks.fuel.1.currentLevel", ""};
+        for (int i = 0; i < TANKS_MAX; i++) {
+            String pv = (none && screen_configs[s].display_type != DISPLAY_TYPE_TANKS) ? String(defs[i]) : String(tpaths[i]);
+            html += "<div style='display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px;'><b style='width:60px'>Tank " + String(i + 1) + "</b>";
+            html += "<label>Path: <input name='tank_path_" + String(i) + "_" + String(s) + "' type='text' value='" + pv + "' style='width:260px'></label>";
+            html += "<label>Name: <input name='tank_name_" + String(i) + "_" + String(s) + "' type='text' maxlength='" + String(TANKS_NAME_LEN - 1) + "' value='" + String(tanks_get_name(s, i)) + "' placeholder='auto' style='width:120px'></label></div>";
+        }
+        html += "</div>"; // end tanks
+        flushHtml();
+    }
 
     // ── Dual display config ──────────────────────────────────────────
     html += "<div id='dualconfig_" + String(s) + "' style='display:" + String(screen_configs[s].display_type == 2 ? "block" : "none") + ";'>";
@@ -1782,6 +1806,26 @@ void handle_save_gauges() {
                         };
                         saveWindField("bl", screen_configs[s].quad_bl_path, screen_configs[s].quad_bl_font_color);
                         saveWindField("br", screen_configs[s].quad_br_path, screen_configs[s].quad_br_font_color);
+                    }
+
+                    // Save tanks screen settings — only for TANKS screens (paths share the quad fields;
+                    // names and warning level live in their own NVS namespace)
+                    if (screen_configs[s].display_type == DISPLAY_TYPE_TANKS) {
+                        String bgk = "tank_bg_color_" + String(s);
+                        if (config_server.hasArg(bgk)) {
+                            strncpy(screen_configs[s].number_bg_color, config_server.arg(bgk).c_str(), 7);
+                            screen_configs[s].number_bg_color[7] = '\0';
+                        }
+                        char* tpaths[TANKS_MAX] = {screen_configs[s].quad_tl_path, screen_configs[s].quad_tr_path, screen_configs[s].quad_bl_path, screen_configs[s].quad_br_path};
+                        for (int i = 0; i < TANKS_MAX; i++) {
+                            String pk = "tank_path_" + String(i) + "_" + String(s);
+                            if (config_server.hasArg(pk)) { String v = config_server.arg(pk); v.trim(); strncpy(tpaths[i], v.c_str(), 127); tpaths[i][127] = '\0'; }
+                            String nk = "tank_name_" + String(i) + "_" + String(s);
+                            if (config_server.hasArg(nk)) { String v = config_server.arg(nk); v.trim(); tanks_set_name(s, i, v.c_str()); }
+                        }
+                        String wk = "tank_warn_" + String(s);
+                        if (config_server.hasArg(wk)) tanks_set_warn_pct(s, config_server.arg(wk).toInt());
+                        tanks_settings_save(s);
                     }
 
                     // Save quad display settings (TL, TR, BL, BR)
@@ -2484,7 +2528,7 @@ void handle_needles_page() {
     html += "<form method='POST' action='/save-needles'>";
     // Screen/gauge selectors. Changing either reloads the page so the fields
     // show that needle's settings (otherwise Save would copy the old values).
-    static const char* const dtNames[] = {"Gauge","Single Value","Dual Value","Quad Value","Gauge + Value","Graph","Compass","Position","AIS","Anchor Alarm","Wind"};
+    static const char* const dtNames[] = {"Gauge","Single Value","Dual Value","Quad Value","Gauge + Value","Graph","Compass","Position","AIS","Anchor Alarm","Wind","Tanks"};
     const int dtCount = sizeof(dtNames) / sizeof(dtNames[0]);
     auto typeName = [&](int s) -> String {
         int t = screen_configs[s].display_type;
@@ -2783,6 +2827,12 @@ std::vector<String> get_signalk_paths_for_screen(int s) {
             break;
         case DISPLAY_TYPE_WIND:
             for (const char* p : WIND_SK_PATHS) add(p);
+            add(screen_configs[s].quad_bl_path);
+            add(screen_configs[s].quad_br_path);
+            break;
+        case DISPLAY_TYPE_TANKS:
+            add(screen_configs[s].quad_tl_path);
+            add(screen_configs[s].quad_tr_path);
             add(screen_configs[s].quad_bl_path);
             add(screen_configs[s].quad_br_path);
             break;

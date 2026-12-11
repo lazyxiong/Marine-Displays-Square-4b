@@ -29,6 +29,7 @@ bool test_mode = false;
 #include "wind_display.h"
 #include "ais_display.h"
 #include "anchor_display.h"
+#include "tanks_display.h"
 #include "unit_convert.h"
 #include "version.h"
 #include "RTC_PCF85063.h"
@@ -838,6 +839,15 @@ extern "C" void update_needles_for_screen(int screen_num) {
             if (desc.length() == 0) desc = p.substring(p.lastIndexOf('.') + 1);
             wind_display_update_field(screen_idx, side, 0, v, unit.c_str(), desc.c_str());
         }
+        return;
+    } else if (screen_configs[screen_idx].display_type == DISPLAY_TYPE_TANKS) {
+        // Tanks — levels are 0-1 ratios; slots are the quad path fields TL, TR, BL, BR
+        const char* tpaths[TANKS_MAX] = { screen_configs[screen_idx].quad_tl_path, screen_configs[screen_idx].quad_tr_path,
+                                          screen_configs[screen_idx].quad_bl_path, screen_configs[screen_idx].quad_br_path };
+        float levels[TANKS_MAX];
+        for (int i = 0; i < TANKS_MAX; i++)
+            levels[i] = tpaths[i][0] ? get_fresh_value_by_path(String(tpaths[i]), TANKS_STALE_MS) : NAN;
+        tanks_display_update(screen_idx, levels);
         return;
     } else if (screen_configs[screen_idx].display_type == DISPLAY_TYPE_AIS) {
         // AIS radar display — fetch targets from Signal K REST API, then redraw
